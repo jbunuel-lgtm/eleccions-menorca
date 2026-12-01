@@ -374,9 +374,9 @@ function scrutCardHTML(data){
 }
 
 // ── SENATOR CARD ─────────────────────────────────────────────
-function senatorCardHTML(disp){
-  const total=totV(disp);
-  if(total===0)return `<div class="senator-card anim"><div><div class="senator-label">Senador/a electe · 1 escó</div><div class="senator-pending">Sense vots encara — pendent d’escrutini.</div></div></div>`;
+function senatorCardHTML(disp,blancs){
+  const cand=totV(disp), total=cand+(blancs||0);
+  if(cand===0)return `<div class="senator-card anim"><div><div class="senator-label">Senador/a electe · 1 escó</div><div class="senator-pending">Sense vots encara — pendent d’escrutini.</div></div></div>`;
   const sorted=[...disp].sort((a,b)=>b.vots-a.vots);
   const w=sorted[0],second=sorted[1],col=colorOf(w.nom);
   const margin=second?(w.vots-second.vots):w.vots;
@@ -393,7 +393,7 @@ function senatorCardHTML(disp){
 // ── ARC DOBLE PER QUOTA DE VOT (ventall) ────────────────────
 // Les franges es dimensionen pel % de vot sobre el total de Menorca
 // (exterior = actual, interior = 23J 2023). No depèn d'escons.
-function drawHemi(svgId, disp, histVotes){
+function drawHemi(svgId, disp, histVotes, curBlancs){
   const svg=document.getElementById(svgId); if(!svg)return;
   svg.innerHTML='';
   const W=400,H=250; svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
@@ -439,18 +439,21 @@ function drawHemi(svgId, disp, histVotes){
       t2.setAttribute('font-family','-apple-system,Helvetica,Arial,sans-serif');t2.textContent=pc;svg.appendChild(t2);}
   }
   // Dibuixa un arc; les franges es reparteixen el ventall segons p.vots
-  function renderArc(list,r1,r2,opacity,showLabels){
+  // Les franges es dimensionen pel vot sobre candidatures (arc ple); però el %
+  // de l'etiqueta es calcula sobre vots vàlids = candidatures + blancs (labelBase).
+  function renderArc(list,r1,r2,opacity,showLabels,labelBase){
     const total=list.reduce((s,p)=>s+(p.vots||0),0); if(total===0)return;
+    const lb=labelBase||total;
     const active=list.filter(p=>p.vots>0);
     const nGaps=Math.max(0,active.length-1), usable=SPREAD-GAP*nGaps;
     let deg=START_DEG;
     active.forEach(p=>{
-      const share=p.vots/total, sweep=share*usable, endDeg=deg-sweep;
+      const share=p.vots/total, sweep=share*usable, endDeg=deg-sweep, lpc=p.vots/lb*100;
       drawSector(r1,r2,deg,endDeg,colorOf(p.nom),opacity);
       if(showLabels){
         if(sweep>=12){ const thickness=r2-r1; const fontSize=Math.max(7,Math.min(13,Math.round(thickness*0.34)));
-          sectorNum(r1,r2,deg,endDeg,(share*100).toFixed(0)+'%',fontSize); }
-        sectorLabel(deg,endDeg,p.nom,(share*100).toFixed(1)+'%');
+          sectorNum(r1,r2,deg,endDeg,lpc.toFixed(0)+'%',fontSize); }
+        sectorLabel(deg,endDeg,p.nom,lpc.toFixed(1)+'%');
       }
       deg=endDeg-GAP;
     });
@@ -474,7 +477,8 @@ function drawHemi(svgId, disp, histVotes){
   renderArc(histList,I_R1,I_R2,0.4,false);
   // Arc exterior (actual)
   const curTotal=ordered.reduce((s,p)=>s+(p.vots||0),0);
-  renderArc(ordered,O_R1,O_R2,1.0,true);
+  const curBase=curTotal+(curBlancs||0);
+  renderArc(ordered,O_R1,O_R2,1.0,true,curBase);
 
   // Etiquetes Actual / 2023
   [{r1:O_R1,r2:O_R2,txt:'ACTUAL',sz:9,fw:'700',op:.45},{r1:I_R1,r2:I_R2,txt:'2023',sz:8,fw:'600',op:.3}].forEach(l=>{
@@ -514,13 +518,13 @@ function drawHemi(svgId, disp, histVotes){
     t.textContent=txt;svg.appendChild(t);}
   const legCur=ordered.filter(p=>p.vots>0).sort((a,b)=>b.vots-a.vots);
   const legHist=histList.slice().sort((a,b)=>b.vots-a.vots);
-  yearLabel('ACT.',H-26,0.6,'700'); legendRow(legCur,curTotal,H-26,'1','8.5');
+  yearLabel('ACT.',H-26,0.6,'700'); legendRow(legCur,curBase,H-26,'1','8.5');
   yearLabel('2023',H-11,0.35,'600'); legendRow(legHist,histTotal,H-11,'0.45','7');
 }
 
 // ── ROWS (candidatures) ──────────────────────────────────────
-function renderRows(disp,cid,histV){
-  const total=totV(disp), el=document.getElementById(cid); if(!el)return; el.innerHTML='';
+function renderRows(disp,cid,histV,base){
+  const total=(base||totV(disp)), el=document.getElementById(cid); if(!el)return; el.innerHTML='';
   // Aquesta taula s'ordena per vots (de més a menys). El gràfic manté l'ordre del CONFIG.
   const files=[...disp].sort((a,b)=>(b.vots||0)-(a.vots||0));
   files.forEach((p,i)=>{
@@ -562,6 +566,7 @@ function renderMuniTable(dispMunis,keys,cid,histTotal,histMuni){
   html+=`</tr></thead><tbody>`;
   dispMunis.forEach(m=>{
     const tot=keys.reduce((s,k)=>s+(m.vots[k]||0),0);
+    const base=tot+(m.blancs||0);
     const wk=Object.entries(m.vots).sort((a,b)=>b[1]-a[1])[0];
     const sp=m.meses>0?Math.round(m.mesasEscr/m.meses*100):0, mk=muniKey(m.nom);
     const hM=histMuni&&histMuni[mk]?histMuni[mk]:null;
@@ -571,7 +576,7 @@ function renderMuniTable(dispMunis,keys,cid,histTotal,histMuni){
         <div style="font-size:.58rem;color:var(--muted)">${m.mesasEscr}/${m.meses}</div></td>
       <td style="color:var(--muted);font-size:.68rem">${m.part||'—'}</td>`;
     keys.forEach(k=>{
-      const v=m.vots[k]||0, p=tot>0?((v/tot)*100).toFixed(1):'0.0', isW=wk&&wk[0]===k;
+      const v=m.vots[k]||0, p=base>0?((v/base)*100).toFixed(1):'0.0', isW=wk&&wk[0]===k;
       const ar=arrowMini(v,hM?hM[k]:null);
       html+=`<td style="${isW?`font-weight:700;color:${colorOf(k)}`:''}">${fN(v)}${ar}<br><span style="font-size:.6rem;color:var(--muted)">${p}%</span></td>`;
     });
@@ -579,12 +584,13 @@ function renderMuniTable(dispMunis,keys,cid,histTotal,histMuni){
   });
   const tots={}; keys.forEach(k=>tots[k]=dispMunis.reduce((s,m)=>s+(m.vots[k]||0),0));
   const gt=Object.values(tots).reduce((a,b)=>a+b,0);
+  const gtB=gt+dispMunis.reduce((s,m)=>s+(m.blancs||0),0);
   const tM=dispMunis.reduce((s,m)=>s+(m.meses||0),0), tE=dispMunis.reduce((s,m)=>s+(m.mesasEscr||0),0);
   const spT=tM>0?Math.round(tE/tM*100):0;
   html+=`<tr class="total-row"><td>TOTAL MENORCA</td>
     <td style="text-align:center;font-size:.68rem">${spT}%<br><span style="opacity:.5;font-size:.6rem">${tE}/${tM}</span></td>
     <td style="opacity:.4">—</td>`;
-  keys.forEach(k=>{const v=tots[k],p=gt>0?((v/gt)*100).toFixed(1):'0.0';const ar=arrowMini(v,histTotal?histTotal[k]:null);
+  keys.forEach(k=>{const v=tots[k],p=gtB>0?((v/gtB)*100).toFixed(1):'0.0';const ar=arrowMini(v,histTotal?histTotal[k]:null);
     html+=`<td>${fN(v)}${ar}<br><span style="font-size:.6rem;opacity:.5">${p}%</span></td>`;});
   html+=`</tr></tbody></table></div></div>`;
   el.innerHTML=html;
@@ -610,7 +616,7 @@ function renderElection(key,data,isSenat){
     <div class="section-kicker">Resultats · Illa de Menorca</div>
     <div class="section-heading">${data.label}</div>
     ${scrutCardHTML(data)}
-    ${isSenat?senatorCardHTML(disp):''}
+    ${isSenat?senatorCardHTML(disp,data.blancs):''}
     <div class="hemi-card anim" style="margin-bottom:22px">
       <div class="hemi-label">Quota de vot</div>
       <div class="hemi-title">Distribució del vot · % sobre el total de Menorca</div>
@@ -627,10 +633,10 @@ function renderElection(key,data,isSenat){
     <div class="section-kicker" style="margin-bottom:5px">Desglossat per municipi</div>
     <div id="muni-${key}"></div>`;
 
-  renderRows(disp,'rows-'+key,histTotalDisp);
+  renderRows(disp,'rows-'+key,histTotalDisp,totV(disp)+(data.blancs||0));
   renderParts(disp,data,'parts-'+key);
   renderMuniTable(dispMunis,dispKeys,'muni-'+key,histTotalDisp,histMuniDisp);
-  drawHemi('hemi-'+key,disp,histFull);
+  drawHemi('hemi-'+key,disp,histFull,data.blancs);
 }
 
 // ── TABS / CLOCK ─────────────────────────────────────────────
